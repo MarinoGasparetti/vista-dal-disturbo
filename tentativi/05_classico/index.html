@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Vista – rete classica</title>
+<style>
+body { margin: 0; padding: 20px 28px; font: 14px/1.4 -apple-system, system-ui, sans-serif; background: #191919; color: #efefef; }
+h1 { font-size: 20px; margin: 0 0 14px; } .due { display: flex; flex-direction: column; gap: 16px; }
+.sotto { color: #9c9c9c; margin-top: 4px; }
+.grande { width: 640px; height: 480px; image-rendering: pixelated; background: #333; border-radius: 4px; object-fit: cover; filter: grayscale(1); }
+#numeri { margin-top: 16px; font-family: ui-monospace, monospace; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>Vista – rete classica</h1>
+<div style="margin-bottom:12px">sorgente: <button onclick="scegli('webcam')">webcam</button> <button onclick="scegli('forme')">forme (triangolo, quadrato, cerchio)</button></div>
+<div class="due">
+  <div><video class="grande" id="video" autoplay playsinline muted></video><canvas class="grande" id="vista" width="320" height="240" style="display:none"></canvas><div class="sotto" id="dida">videocamera dal vivo</div></div>
+  <div><canvas class="grande" id="destra" width="320" height="240"></canvas><div class="sotto">immagine generata dal solo codice: per ogni mappa e per ogni zona dell'immagine, quanto è forte il neurone vincitore e dove sta · con le forme, riquadro arancione = dove l'occhio mette il centro di quello che vede</div></div>
+  <div><canvas id="neuroni" width="640" height="240" style="width:640px;image-rendering:pixelated;background:#333;border-radius:4px"></canvas><div class="sotto">a sinistra dove ha vinto ogni mappa (punto chiaro = neurone vincitore, sopra l'immagine come la vede l'occhio, col suo disturbo) · a destra il pezzo di immagine che ogni mappa disegna dove vince (32 per corpo, un corpo dopo l'altro) · righe chiare = bordi delle matrici: più fitte dove l'entropia è alta · riquadro arancione = accesa adesso</div></div>
+</div>
+<div id="numeri">in attesa della videocamera…</div>
+<canvas id="presa" width="320" height="240" style="display:none"></canvas>
+<script>
+const W = 320, H = 240, video = document.getElementById("video"), presa = document.getElementById("presa").getContext("2d", { willReadFrequently: true }), destra = document.getElementById("destra").getContext("2d"), vista = document.getElementById("vista");
+let sorgente = "webcam", forma = 0, partito = false, posto = 0, misura = 0, da = null, meta = null, passo = 0, durata = 16;
+function avvia() { if (!partito) { partito = true; giro(); } }
+function scegli(s) {
+  sorgente = s; if (s === "webcam") videocamera();
+  if (s === "forme" && video.srcObject) { video.srcObject.getTracks().forEach(t => t.stop()); video.srcObject = null; }
+  video.style.display = s === "webcam" ? "" : "none"; vista.style.display = s === "forme" ? "" : "none";
+  document.getElementById("dida").textContent = s === "webcam" ? "videocamera dal vivo" : "forme: l'occhio non sa quale forma vede, il nome serve solo a noi per misurare";
+  avvia();
+}
+function figura(f, c, alfa) {
+  presa.globalAlpha = alfa; presa.fillStyle = "#fff"; presa.beginPath();
+  if (f === 1) { presa.moveTo(c.cx, c.cy - c.m); presa.lineTo(c.cx - c.m, c.cy + c.m); presa.lineTo(c.cx + c.m, c.cy + c.m); }
+  if (f === 2) presa.rect(c.cx - c.m, c.cy - c.m, 2 * c.m, 2 * c.m);
+  if (f === 3) presa.arc(c.cx, c.cy, c.m, 0, 2 * Math.PI);
+  presa.fill(); presa.globalAlpha = 1;
+}
+function disegnaForma() {
+  const dove = c => ({ cx: [80, 240][c.p % 2], cy: [60, 180][c.p >> 1], m: [25, 50][c.s] });
+  if (!meta || passo >= durata + 8) {
+    da = meta || { f: 1, p: 0, s: 0 };
+    meta = { f: Math.random() < 1 / 3 ? 1 + Math.floor(Math.random() * 3) : da.f, p: Math.floor(Math.random() * 4), s: Math.floor(Math.random() * 2) };
+    passo = 0; durata = Math.max(1, ...["cx", "cy", "m"].map(q => Math.abs(dove(meta)[q] - dove(da)[q])));
+  }
+  const a = Math.min(passo++ / durata, 1), A = dove(da), B = dove(meta), c = { cx: A.cx + (B.cx - A.cx) * a, cy: A.cy + (B.cy - A.cy) * a, m: A.m + (B.m - A.m) * a };
+  presa.fillStyle = "#000"; presa.fillRect(0, 0, W, H); if (da.f !== meta.f) figura(da.f, c, 1 - a); figura(meta.f, c, da.f !== meta.f ? a : 1);
+  forma = meta.f; posto = a < 1 ? -1 : meta.p; misura = meta.s;
+  vista.getContext("2d").drawImage(presa.canvas, 0, 0);
+}
+function disegna(ctx, valori, w = W, h = H, x = 0, y = 0) {
+  const img = ctx.createImageData(w, h);
+  valori.forEach((v, i) => { img.data[4 * i] = img.data[4 * i + 1] = img.data[4 * i + 2] = v; img.data[4 * i + 3] = 255; });
+  ctx.putImageData(img, x, y);
+}
+let prima = performance.now(), cadute = 0, ultima = "nessuna";
+async function giro() {
+  if (sorgente === "webcam" && !video.videoWidth) { document.getElementById("numeri").innerText = avviso + "aspetto l'immagine della videocamera…"; return setTimeout(giro, 300); }
+  if (sorgente === "forme") disegnaForma(); else presa.drawImage(video, 0, 0, W, H);
+  const rgba = presa.getImageData(0, 0, W, H).data, grigi = new Uint8Array(W * H + 3);
+  if (sorgente === "forme") grigi.set([forma, posto + 1, misura + 1], W * H);
+  for (let i = 0; i < W * H; i++) grigi[i] = Math.round(0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]);
+  const risposta = await fetch("/", { method: "POST", body: grigi }).catch(() => null);
+  if (!risposta || !risposta.ok) {
+    cadute++; ultima = `${new Date().toLocaleTimeString()} ${risposta ? risposta.headers.get("X-Errore") : "il ponte sul Mac non risponde"}`;
+    document.getElementById("numeri").innerText = `la testa non risponde, riprovo… · cadute ${cadute} · ultima: ${ultima}`;
+    return setTimeout(giro, 1000);
+  }
+  const r = JSON.parse(risposta.headers.get("X-Numeri")), tutto = new Uint8Array(await risposta.arrayBuffer());
+  const ctx = document.getElementById("neuroni").getContext("2d"), s = tutto.subarray(2 * W * H), c = r.corpi[0][2], F = c.filtro, usati = new Set(r.corpi.flatMap(([n, a, q], b) => q.accesi.map(i => i + b * q.mappe)));
+  disegna(destra, tutto.subarray(0, W * H)); destra.strokeStyle = ctx.strokeStyle = "#ff9f1c";
+  disegna(ctx, tutto.subarray(W * H, 2 * W * H)); ctx.fillStyle = "#333"; ctx.fillRect(W, 0, W, H);
+  for (let t = 0, X = W + 4, Y = 4; t < s.length / (F * F); t++, X = W + 4 + (t % 11) * (F + 4), Y = 4 + Math.floor(t / 11) * (F + 4)) {
+    disegna(ctx, s.subarray(t * F * F, (t + 1) * F * F), F, F, X, Y); if (usati.has(t)) ctx.strokeRect(X - 1.5, Y - 1.5, F + 3, F + 3);
+  }
+  document.getElementById("numeri").innerText = avviso + `fotogramma ${r.fotogrammi} · ${(1000 / (performance.now() - prima)).toFixed(1)} fotogrammi/s · errore medio ${r.errore} su 255 · matrici dalla più grossa alla più fine: ${r.matrici.join(" · ")} · cadute ${cadute} (ultima: ${ultima})\n` +
+    r.corpi.map(([n, a, q]) => `${n}: ${q.matrici} matrici, errore ${q.errore} · mappe ${q.mappe} · accese ${a} · codice di ${q.codice} numeri per ${W * H} pixel · passi di studio ${q.passi} · disturbo ±${q.disturbo} livelli · errore sui ricordi ${q.ricordi ?? "–"}`).join("\n") +
+    `\nforme, somiglianza del «cosa» · stessa configurazione ${r.configurazione ?? "–"}% · stessa forma altrove ${r.identita ?? "–"}% · altra forma stesso posto ${r.dove ?? "–"}% (concetto solo se il secondo supera il terzo)`;
+  prima = performance.now(); requestAnimationFrame(giro);
+}
+let avviso = "", chiedo = false, detta = ""; const nota = t => { if (t !== detta) fetch("/nota", { method: "POST", body: detta = t }).catch(() => {}); };
+async function videocamera() {
+  if (chiedo || sorgente !== "webcam") return; chiedo = true;
+  try {
+    if (!(video.srcObject && video.srcObject.active)) video.srcObject = await navigator.mediaDevices.getUserMedia({ video: true });
+    await video.play(); avviso = "";
+  } catch (e) { avviso = `videocamera non disponibile (${e.name}: ${e.message}), riprovo…\n`; }
+  const t = video.srcObject && video.srcObject.getVideoTracks()[0], ds = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  nota(`${avviso || "videocamera ok"} · ${t ? `${t.label} ${t.readyState} muta ${t.muted}` : "nessuna traccia"} · video ${video.readyState} ${video.videoWidth}x${video.videoHeight} fermo ${video.paused} · viste: ${ds.filter(d => d.kind === "videoinput").map(d => d.label || "?").join(", ") || "nessuna"}`);
+  chiedo = false;
+}
+navigator.mediaDevices.ondevicechange = videocamera;
+scegli("forme");
+</script>
+</body>
+</html>
